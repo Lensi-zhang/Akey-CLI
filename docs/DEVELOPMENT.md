@@ -411,20 +411,20 @@ akey
 akey helper
 ```
 
-默认交互流程：
+默认交互使用 Bubble Tea 步骤式 TUI，Lip Gloss 仅负责样式：
 
-1. 编号选择 Provider 与 Key 类型；仅 Custom 追问并预先校验 Base URL。
-2. 输入 Model/Endpoint ID，再隐藏输入 API Key、Agent Plan Key 或 Coding Plan Key。
+1. 使用方向键或 `j`/`k` 选择 Provider 与 Key 类型，`Enter`/`Tab` 确认；仅 Custom 进入 Base URL 编辑步骤并预先校验。
+2. 输入 Model/Endpoint ID，再输入 API Key、Agent Plan Key 或 Coding Plan Key。Key 使用等长 `*` 掩码，保存后立即从输入组件清空；文本步骤支持左右光标、Home/End、Backspace/Delete 和 Unicode 编辑。
 3. 自动以预设 ID 生成 Profile 名称，重名时追加 `-2`、`-3` 等后缀；Env Prefix 固定为 `API`，备注为空。
 4. 沿用 Create → Set → Use；Key 保存失败必须回滚新建 Profile，且不得触碰 Agent。
 5. 复用 `agent detect` 的检测循环，以 `Installed || ConfigExists` 筛选候选 Agent。
-6. 0 个候选时正常结束；1 个候选时在写入前确认一次；多个候选时允许编号单选或跳过。
+6. 0 个候选时正常结束；1 个候选时在写入前确认一次；多个候选时使用方向键单选。确认页默认选中“跳过”，Agent 阶段可按 `Esc` 跳过。
 7. Trae/Claude Code 根据 `ChangeSet.Changed` 报告 `configured` 或 `unchanged`；Codex no-op 必须报告 `not_required`，不得宣称写入成功。
 8. 用户跳过时报告 `skipped`，无候选时报告 `not_detected`，不得无条件输出 `configured=true`。
 
 默认向导不得包含 MCP 问答；MCP 继续使用 `agent mcp` 高级命令。当前 Agent `Configure` 只初始化 `mcpServers`，不绑定 Provider 或 Model，界面必须称为“Agent 基础初始化”，不得宣称“已接入模型”。
 
-Helper 必须复用与其他命令相同的内部服务，禁止复制业务逻辑。Key 创建前取消不得留下配置；基础配置完成后的 Agent 阶段取消或失败时保留 Profile、Key 和默认环境，并明确报告已完成与未完成的步骤。交互提示写 stderr，JSON 结果写 stdout。
+Helper 必须复用与其他命令相同的内部服务，禁止复制业务逻辑。Key 创建前取消不得留下配置；基础配置完成后的 Agent 阶段取消或失败时保留 Profile、Key 和默认环境，并明确报告已完成与未完成的步骤。保存或 Agent 配置执行期间收到 Ctrl+C 时，必须等待当前业务操作返回，不得提前退出或误报结果。TUI、静态最终视图与提示写 stderr，JSON 结果写 stdout；非 TTY 禁用动态渲染且不得输出 ANSI，`--no-color` 禁用样式。
 
 ## 6. 核心模块详细规范
 

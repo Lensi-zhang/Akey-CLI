@@ -73,11 +73,11 @@ OpenWrt/MIPS 手动安装的用户，直接删除 `akey` 二进制即可；如�
 akey
 ```
 
-按提示完成三步：
+在步骤式 TUI 中完成初始化：
 
-1. 选择服务商和 Key 类型，向导会尝试打开对应的官方控制台。
-2. 从控制台复制并填写 Model 或 Endpoint ID。
-3. 回到终端，隐藏输入 API Key 或 Plan Key。
+1. 使用 `↑`/`↓`（或 `j`/`k`）选择服务商和 Key 类型，按 `Enter` 确认；向导会尝试打开对应的官方控制台，Custom 还需填写 Base URL。
+2. 从控制台复制并填写 Model 或 Endpoint ID，再输入 API Key 或 Plan Key。Key 以等长 `*` 掩码显示；输入步骤支持 `←`/`→`、`Home`/`End`、`Backspace`/`Delete` 编辑。
+3. 保存后按提示选择是否执行 Agent 基础初始化；多个 Agent 时使用方向键选择，Agent 阶段可按 `Esc` 跳过。结果页按 `Enter` 退出。
 
 这里只会打开官方网页，不会读取浏览器登录状态或自动获取 Key，也不是 OAuth 授权。浏览器打开失败时，可按终端显示的 URL 手动访问；Custom 没有预设控制台地址，需要手动打开所用服务的控制台。
 

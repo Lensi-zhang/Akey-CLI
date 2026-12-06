@@ -30,6 +30,7 @@ type application struct {
 	output         string
 	noColor        bool
 	nonInteractive bool
+	noDashboard    bool
 	verbose        bool
 	printer        *printer
 }

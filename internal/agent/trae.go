@@ -6,10 +6,7 @@ type Trae struct {
 }
 
 // NewTrae 创建 Trae 适配器；configPath 为空时使用 ~/.trae/mcp.json。
-func NewTrae(configPath string) *Trae {
-	return &Trae{jsonAdapter: jsonAdapter{
-		agentName:  "trae",
-		executable: "trae",
-		path:       configPath,
-	}}
+// ownership 为空时使用默认托管状态文件。
+func NewTrae(configPath string, ownership ...*Ownership) *Trae {
+	return &Trae{jsonAdapter: newJSONAdapter("trae", "trae", false, configPath, ownership)}
 }

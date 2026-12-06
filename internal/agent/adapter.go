@@ -25,6 +25,7 @@ const (
 	ActionConfigure     = "configure"
 	ActionAdd           = "add"
 	ActionRemove        = "remove"
+	ActionReset         = "reset"
 	ActionRenameProfile = "rename-profile"
 )
 
@@ -38,6 +39,7 @@ type Adapter interface {
 	AddMCP(profile config.Profile, server mcp.Server) (ChangeSet, error)
 	RemoveMCP(serverName string) (ChangeSet, error)
 	ListMCP() (mcp.Document, error)
+	Reset() (ResetResult, error)
 	RenameProfile(oldName string, profile config.Profile) ([]ChangeSet, error)
 }
 
@@ -85,9 +87,10 @@ func NewRegistry() *Registry {
 // 构造注册表时不访问文件系统、凭证或子进程。
 func NewDefaultRegistry() *Registry {
 	registry := NewRegistry()
-	_ = registry.Register(NewTrae(""))
-	_ = registry.Register(NewClaudeCode(""))
-	_ = registry.Register(NewCodex(nil))
+	ownership := defaultOwnership()
+	_ = registry.Register(NewTrae("", ownership))
+	_ = registry.Register(NewClaudeCode("", ownership))
+	_ = registry.Register(NewCodex(nil, ownership))
 	return registry
 }
 

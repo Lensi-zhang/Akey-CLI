@@ -6,11 +6,7 @@ type ClaudeCode struct {
 }
 
 // NewClaudeCode 创建 Claude Code 适配器；configPath 为空时使用 ~/.claude.json。
-func NewClaudeCode(configPath string) *ClaudeCode {
-	return &ClaudeCode{jsonAdapter: jsonAdapter{
-		agentName:  "claude-code",
-		executable: "claude",
-		stdio:      true,
-		path:       configPath,
-	}}
+// ownership 为空时使用默认托管状态文件。
+func NewClaudeCode(configPath string, ownership ...*Ownership) *ClaudeCode {
+	return &ClaudeCode{jsonAdapter: newJSONAdapter("claude-code", "claude", true, configPath, ownership)}
 }

@@ -29,6 +29,7 @@ func newAgentCommand(application *application) *cobra.Command {
 		newAgentDetectCommand(application),
 		newAgentStatusCommand(application),
 		newAgentConfigureCommand(application),
+		newAgentResetCommand(application),
 		newAgentMCPCommand(application),
 	)
 	return command
@@ -134,6 +135,80 @@ func newAgentConfigureCommand(application *application) *cobra.Command {
 			return application.emit(change, fmt.Sprintf("AGENT\t%s\nCONFIG\t%s\n", change.Agent, change.ConfigPath))
 		},
 	}
+}
+
+func newAgentResetCommand(application *application) *cobra.Command {
+	var yes bool
+	command := &cobra.Command{
+		Use:   "reset <agent>",
+		Short: "移除 akey 写入且未被修改的 Agent 配置",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			if !yes {
+				if application.nonInteractive {
+					return apperr.NewUsage("confirmation_required", "非交互模式重置 Agent 配置必须显式指定 --yes", "请确认影响后添加 --yes")
+				}
+				confirmed, err := confirm(application.stdin, application.stderr, fmt.Sprintf("确认清理 %s 中由 akey 写入的配置？", args[0]))
+				if err != nil {
+					return err
+				}
+				if !confirmed {
+					return apperr.NewCanceled("agent_reset_canceled", "Agent 配置重置已取消", "未修改 Agent 配置")
+				}
+			}
+			adapter, err := getAdapter(application, args[0])
+			if err != nil {
+				return err
+			}
+			result, err := adapter.Reset()
+			if err != nil {
+				return normalizeAgentError(err, "agent_reset_failed", "Agent 配置重置失败", "请检查 Agent 配置文件权限和完整性")
+			}
+			if args[0] == "codex" {
+				profiles, storeErr := codexProfileStore(application)
+				if storeErr != nil {
+					return storeErr
+				}
+				native, nativeErr := profiles.Reset()
+				if nativeErr != nil {
+					return normalizeAgentError(nativeErr, "agent_reset_failed", "Codex 原生配置清理失败", "请检查 Codex 配置目录权限")
+				}
+				if native.Changed {
+					result.Changed = true
+					result.Removed = append(result.Removed, native.Removed...)
+				}
+				result.Skipped = append(result.Skipped, native.Skipped...)
+			}
+			if result.Changed {
+				application.printer.success(fmt.Sprintf("Agent %s 的 akey 托管配置已清理", args[0]))
+			} else {
+				application.printer.info("没有可清理的 akey 托管配置")
+			}
+			return application.emit(result, resetTable(result))
+		},
+	}
+	command.Flags().BoolVar(&yes, "yes", false, "确认重置，不进入交互")
+	return command
+}
+
+func resetTable(result agent.ResetResult) string {
+	removed := "-"
+	if len(result.Removed) > 0 {
+		removed = strings.Join(result.Removed, ",")
+	}
+	skipped := "-"
+	if len(result.Skipped) > 0 {
+		parts := make([]string, 0, len(result.Skipped))
+		for _, item := range result.Skipped {
+			parts = append(parts, fmt.Sprintf("%s(%s)", item.Name, item.Reason))
+		}
+		skipped = strings.Join(parts, ",")
+	}
+	configPath := result.ConfigPath
+	if configPath == "" {
+		configPath = "-"
+	}
+	return fmt.Sprintf("AGENT\t%s\nCONFIG\t%s\nREMOVED\t%s\nSKIPPED\t%s\n", result.Agent, configPath, removed, skipped)
 }
 
 func newAgentMCPCommand(application *application) *cobra.Command {

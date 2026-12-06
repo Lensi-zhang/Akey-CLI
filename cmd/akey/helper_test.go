@@ -55,6 +55,10 @@ func (fake *fakeHelperAgent) ListMCP() (mcp.Document, error) {
 	return mcp.EmptyDocument(), nil
 }
 
+func (fake *fakeHelperAgent) Reset() (agent.ResetResult, error) {
+	return agent.ResetResult{Agent: fake.name, Removed: []string{}, Skipped: []agent.ResetSkip{}}, nil
+}
+
 func (fake *fakeHelperAgent) RenameProfile(string, config.Profile) ([]agent.ChangeSet, error) {
 	return nil, nil
 }

@@ -26,19 +26,23 @@ func newRunCommand(application *application) *cobra.Command {
 				return err
 			}
 			environment := envinject.Build(os.Environ(), profile, secret)
-			_, runErr := childprocess.Run(args[0], args[1:], environment, application.stdin, application.stdout, application.stderr)
-			if runErr == nil {
-				return nil
-			}
-			var startError *childprocess.StartError
-			if errors.As(runErr, &startError) {
-				return apperr.NewRuntime("process_start_failed", "无法启动子进程", "请检查命令是否存在以及执行权限", runErr)
-			}
-			var waitError *childprocess.WaitError
-			if errors.As(runErr, &waitError) {
-				return apperr.NewRuntime("process_wait_failed", "无法取得子进程退出状态", "请检查子进程状态", runErr)
-			}
-			return runErr
+			return runChildProcess(application, args[0], args[1:], environment)
 		},
 	}
+}
+
+func runChildProcess(application *application, name string, args, environment []string) error {
+	_, runErr := childprocess.Run(name, args, environment, application.stdin, application.stdout, application.stderr)
+	if runErr == nil {
+		return nil
+	}
+	var startError *childprocess.StartError
+	if errors.As(runErr, &startError) {
+		return apperr.NewRuntime("process_start_failed", "无法启动子进程", "请检查命令是否存在以及执行权限", runErr)
+	}
+	var waitError *childprocess.WaitError
+	if errors.As(runErr, &waitError) {
+		return apperr.NewRuntime("process_wait_failed", "无法取得子进程退出状态", "请检查子进程状态", runErr)
+	}
+	return runErr
 }

@@ -69,6 +69,16 @@ func newRootCommand(application *application) *cobra.Command {
 					"built":   buildDate,
 				}, table)
 			}
+			if application.output != "json" && (application.noDashboard || dashboardDisabledByEnv()) {
+				return command.Help()
+			}
+			state, err := application.config.Load()
+			if err != nil {
+				return err
+			}
+			if len(state.Profiles) > 0 {
+				return runDashboard(application, state)
+			}
 			return runDefaultHelper(application)
 		},
 	}
@@ -82,12 +92,16 @@ func newRootCommand(application *application) *cobra.Command {
 	root.PersistentFlags().StringVarP(&application.output, "output", "o", "table", "输出格式：table 或 json")
 	root.PersistentFlags().BoolVar(&application.noColor, "no-color", false, "禁用颜色及终端样式")
 	root.PersistentFlags().BoolVar(&application.nonInteractive, "non-interactive", false, "禁止交互询问")
+	root.Flags().BoolVar(&application.noDashboard, "no-dashboard", false, "跳过启动状态面板，直接显示帮助")
 	root.PersistentFlags().BoolVar(&application.verbose, "verbose", false, "输出安全诊断详情")
 	root.Flags().BoolP("version", "v", false, "查看版本")
 	root.AddCommand(
 		newAuthCommand(application),
 		newProfileCommand(application),
 		newRunCommand(application),
+		newCodexCommand(application),
+		newTraeCommand(application),
+		newBuildCommand(application),
 		newEnvCommand(application),
 		newAgentCommand(application),
 		newHelperCommand(application),

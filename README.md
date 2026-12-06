@@ -4,6 +4,8 @@ Akey-CLI（命令名 `akey`）是一个安全的 API Key 与本地 AI Agent 管�
 
 支持火山方舟、OpenAI、DeepSeek、Moonshot AI、OpenRouter及自定义 OpenAI 兼容服务，并可初始化 Trae、Claude Code 和管理 Agent MCP。
 
+当前版本：`1.3.0`
+
 ## 核心特性
 
 - **无需 Go 环境**：Windows、macOS、Linux 均可使用一条命令安装。
@@ -13,6 +15,19 @@ Akey-CLI（命令名 `akey`）是一个安全的 API Key 与本地 AI Agent 管�
 - **密钥零明文落盘**：不提供文件后端，不在密钥环不可用时降级保存明文。
 - **纯净环境注入**：`akey run` 不经过 Shell，不修改父进程或当前终端环境。
 - **Agent 适配器**：安全合并 Trae 和 Claude Code JSON 配置；通过官方 Codex CLI 管理 Codex MCP。
+- **交互式控制台**：裸 `akey` 提供多页面 TUI，管理 Profile、Agent 并运行命令。
+- **Agent 配置可回滚**：`akey agent reset` 只清理 Akey 写入且未被修改的条目。
+- **原生 Codex Profile**：`akey codex` 直接使用当前 Profile，不把 Key 写入配置文件。
+- **桌面入口**：`akey build codex|trae` 生成带图标的启动快捷方式。
+
+## v1.3.0 更新
+
+- 初始化向导重构为步骤式 TUI。
+- 新增多页面启动控制台：仪表盘、Profile 管理、Agent 管理、运行命令。
+- 新增 `akey agent reset` 和托管字段指纹。
+- 新增 `akey codex` 原生 Profile 与 `akey trae` 启动入口。
+- 新增 `akey build <agent>` 桌面快捷方式。
+- 完善 Trae CN、Codex 新版 MCP 配置检测。
 
 ## 一键安装
 
@@ -73,7 +88,20 @@ OpenWrt/MIPS 手动安装的用户，直接删除 `akey` 二进制即可；如�
 akey
 ```
 
-在步骤式 TUI 中完成初始化：
+首次运行会进入步骤式 TUI 向导；已有 Profile 时则进入多页面 TUI 控制台，可用 `↑`/`↓` 或 `j`/`k` 选择，Enter 进入，`Esc` 返回，`q` 退出。需要新建或更新 Profile 时运行 `akey helper`。
+
+控制台页面：
+
+- **仪表盘**：当前环境、Key 状态、Profile 和 Agent 概览。
+- **Profile 管理**：Enter 设为当前，`n` 新建，`t` 轮换 Key，`d` 删除。
+- **Agent 管理**：`c` 配置，`r` 重置，`b` 创建桌面入口。
+- **运行命令**：输入命令后按 Enter，通过 `akey run` 在纯净环境中执行。
+
+删除 Profile、重置 Agent 等操作会先进入确认页。Key 输入以等长 `*` 掩码显示，保存后立即清空。
+
+不想显示状态面板时，可使用 `akey --no-dashboard`，或设置环境变量 `AKEY_NO_DASHBOARD=1`；此时无参数 `akey` 直接显示帮助。
+
+向导流程：
 
 1. 使用 `↑`/`↓`（或 `j`/`k`）选择服务商和 Key 类型，按 `Enter` 确认；向导会尝试打开对应的官方控制台，Custom 还需填写 Base URL。
 2. 从控制台复制并填写 Model 或 Endpoint ID，再输入 API Key 或 Plan Key。Key 以等长 `*` 掩码显示；输入步骤支持 `←`/`→`、`Home`/`End`、`Backspace`/`Delete` 编辑。
@@ -146,6 +174,9 @@ akey agent detect
 akey agent status
 akey agent configure trae --profile volcengine
 
+# 只清理 akey 写入且未被修改的配置；非交互场景必须带 --yes
+akey agent reset trae --yes
+
 akey agent mcp add trae my-server \
   --profile volcengine \
   --command your-mcp-server \
@@ -157,7 +188,56 @@ akey agent mcp remove trae my-server --yes
 
 Agent 中保存的 MCP 启动形式为 `akey run --profile <name> -- <server-command> [args...]`。API Key 不会写入 Agent 配置，只在 MCP Server 启动时从系统密钥环读取并注入子进程。
 
-`akey helper` 与无参数 `akey` 使用同一个精简向导。机器可读输出可使用 `--output json`，自动化可使用 `--non-interactive`。
+`akey agent reset` 只清理 akey 写入且未被修改的 MCP 条目，并移除由 akey 创建的 `mcpServers` 容器；用户改过的条目会保留并在结果中标记为 `skipped`。
+
+### Codex 原生 Profile
+
+`akey codex` 使用当前 Profile 生成 Codex 原生 profile，并在注入后的环境中启动 Codex：
+
+```bash
+akey codex
+akey codex --profile volcengine
+akey codex exec "review this repo"
+```
+
+生成的配置文件位于 `$CODEX_HOME/akey-<profile>.config.toml`（默认 `~/.codex`），只包含 Base URL、Model 和 `env_key`，不包含任何 Key。启动时由 `akey run` 注入 `<PREFIX>_KEY`。
+
+Codex 0.167 起只支持 Responses API，因此 Akey 统一写入 `wire_api = "responses"`；Provider 需要支持 `/responses` 端点。
+
+```bash
+akey agent reset codex --yes
+```
+
+会删除未被修改的 akey 原生 profile。Trae 桌面版的模型配置由应用自身管理，Akey 只配置其 MCP。
+
+在桌面创建启动入口：
+
+```bash
+akey build codex --dir C:\path\to\project
+akey build trae --dir C:\path\to\project
+```
+
+Windows 生成 `.lnk`：Codex 使用 OpenAI 标志，Trae 使用其自身图标；macOS 生成 `.command`，Linux 生成 `.desktop`。入口只保存 Agent、Profile 名称和工作目录，不包含 Key。
+
+### Trae
+
+```bash
+akey trae
+akey trae C:\path\to\project
+akey build trae --dir C:\path\to\project
+```
+
+`akey trae` 启动 Trae，并显式提示模型由 Trae 自身管理。Akey 只负责 Trae 的 MCP 配置，不会把 Profile 的 Key 写入 Trae。
+
+机器可读输出：
+
+```bash
+akey agent detect --output json
+akey agent status trae --output json
+akey agent reset trae --yes --output json
+```
+
+`akey helper` 始终进入精简向导；无参数 `akey` 在已有 Profile 时进入交互式状态面板，非 TTY、`--non-interactive` 或 `--output json` 时输出静态面板/JSON。机器可读输出可使用 `--output json`，自动化可使用 `--non-interactive`。
 
 ### 手动 Shell 会话
 
@@ -175,7 +255,7 @@ eval "$(akey env unset --profile volcengine --shell bash)"
 需要 Go 1.24 或更高版本：
 
 ```bash
-go install github.com/Lensi-zhang/Akey-CLI/cmd/akey@v1.1.0
+go install github.com/Lensi-zhang/Akey-CLI/cmd/akey@latest
 ```
 
 `go install` 默认安装到 `go env GOPATH` 下的 `bin` 目录，请确保该目录已加入 PATH。

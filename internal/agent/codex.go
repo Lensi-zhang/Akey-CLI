@@ -33,15 +33,21 @@ func (execCommandRunner) Output(path string, args ...string) ([]byte, error) {
 
 // Codex 仅委托官方 codex mcp 命令，不读取或修改 TOML。
 type Codex struct {
-	runner CommandRunner
+	runner    CommandRunner
+	ownership *Ownership
 }
 
 // NewCodex 创建 Codex 适配器；runner 为空时使用操作系统进程实现。
-func NewCodex(runner CommandRunner) *Codex {
+// ownership 为空时使用默认托管状态文件。
+func NewCodex(runner CommandRunner, ownership ...*Ownership) *Codex {
 	if runner == nil {
 		runner = execCommandRunner{}
 	}
-	return &Codex{runner: runner}
+	store := defaultOwnership()
+	if len(ownership) > 0 && ownership[0] != nil {
+		store = ownership[0]
+	}
+	return &Codex{runner: runner, ownership: store}
 }
 
 func (c *Codex) Name() string {
@@ -105,7 +111,19 @@ func (c *Codex) AddMCP(profile config.Profile, server mcp.Server) (ChangeSet, er
 	args := []string{"mcp", "add", server.Name, "--", entry.Command}
 	args = append(args, entry.Args...)
 	change := ChangeSet{Agent: "codex", Action: ActionAdd}
+	fingerprint, err := entryFingerprint(entry)
+	if err != nil {
+		return change, err
+	}
+	previous, existed, err := c.ownership.snapshot("codex", "")
+	if err != nil {
+		return change, err
+	}
+	if err := c.ownership.recordServer("codex", "", server.Name, fingerprint, profile.Name); err != nil {
+		return change, err
+	}
 	if _, err := c.run("add", args...); err != nil {
+		_ = c.ownership.restore("codex", "", previous, existed)
 		return change, err
 	}
 	change.Changed = true
@@ -132,6 +150,7 @@ func (c *Codex) RemoveMCP(serverName string) (ChangeSet, error) {
 	if _, err := c.run("remove", "mcp", "remove", serverName); err != nil {
 		return change, err
 	}
+	_ = c.ownership.forgetServer("codex", "", serverName)
 	change.Changed = true
 	return change, nil
 }
@@ -142,6 +161,82 @@ func (c *Codex) ListMCP() (mcp.Document, error) {
 		return mcp.Document{}, err
 	}
 	return parseCodexList(output)
+}
+
+// Reset 仅移除 akey 写入且未被修改的 MCP 条目。
+func (c *Codex) Reset() (ResetResult, error) {
+	result := ResetResult{Agent: "codex", Removed: []string{}, Skipped: []ResetSkip{}}
+	detected, err := c.Detect()
+	if err != nil {
+		return result, err
+	}
+	if !detected.Installed {
+		return result, nil
+	}
+	document, err := c.ListMCP()
+	if err != nil {
+		if errors.Is(err, ErrCodexUnavailable) {
+			return result, nil
+		}
+		return result, err
+	}
+	records, err := c.ownership.servers("codex", "")
+	if err != nil {
+		return result, err
+	}
+	names := make([]string, 0, len(document.MCPServers))
+	for name := range document.MCPServers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	remaining := make(map[string]ownershipServer)
+	for _, name := range names {
+		if !mcp.IsManaged(document.MCPServers[name]) {
+			continue
+		}
+		output, err := c.run("get", "mcp", "get", name, "--json")
+		if err != nil {
+			return result, err
+		}
+		rawEntry, err := codexGetRawEntry(output, name)
+		if err != nil {
+			return result, err
+		}
+		entry, err := parseCodexGet(output, name)
+		if err != nil {
+			return result, err
+		}
+		if !codexEntryHasOnlyStdioFields(rawEntry, 0) {
+			result.Skipped = append(result.Skipped, ResetSkip{Name: name, Reason: "modified"})
+			if record, exists := records[name]; exists {
+				remaining[name] = record
+			}
+			continue
+		}
+		if record, exists := records[name]; exists {
+			fingerprint, err := entryFingerprint(entry)
+			if err != nil {
+				return result, err
+			}
+			if fingerprint != record.Fingerprint {
+				result.Skipped = append(result.Skipped, ResetSkip{Name: name, Reason: "modified"})
+				remaining[name] = record
+				continue
+			}
+		}
+		if _, err := c.run("remove", "mcp", "remove", name); err != nil {
+			return result, err
+		}
+		result.Removed = append(result.Removed, name)
+		result.Changed = true
+	}
+	if len(remaining) == 0 && len(records) == 0 {
+		return result, nil
+	}
+	if err := c.ownership.replaceAgent("codex", "", ownershipAgent{Servers: remaining}); err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
 // RenameProfile 通过官方 remove/add 命令逐项更新严格匹配的 stdio 条目。
@@ -223,6 +318,7 @@ func (c *Codex) RenameProfile(oldName string, profile config.Profile) ([]ChangeS
 		if _, err := c.run("add", args...); err != nil {
 			return changes, err
 		}
+		c.refreshFingerprint(name, updatedEntry, profile.Name)
 		changes = append(changes, ChangeSet{
 			Agent:      "codex",
 			Action:     ActionAdd,
@@ -231,6 +327,22 @@ func (c *Codex) RenameProfile(oldName string, profile config.Profile) ([]ChangeS
 		})
 	}
 	return changes, nil
+}
+
+// refreshFingerprint 只更新已有托管记录的条目。
+func (c *Codex) refreshFingerprint(serverName string, entry mcp.Entry, profileName string) {
+	records, err := c.ownership.servers("codex", "")
+	if err != nil {
+		return
+	}
+	if _, exists := records[serverName]; !exists {
+		return
+	}
+	fingerprint, err := entryFingerprint(entry)
+	if err != nil {
+		return
+	}
+	_ = c.ownership.recordServer("codex", "", serverName, fingerprint, profileName)
 }
 
 // codexConfigExists 只检查默认配置是否存在，不读取或解析 TOML。
@@ -355,6 +467,24 @@ func codexEntryHasOnlyStdioFields(raw json.RawMessage, depth int) bool {
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return false
 	}
+	if rawTransport, exists := fields["transport"]; exists {
+		var transport map[string]json.RawMessage
+		if json.Unmarshal(rawTransport, &transport) != nil || transport == nil {
+			return false
+		}
+		for key, value := range transport {
+			switch key {
+			case "type", "command", "args":
+			case "env", "env_vars", "cwd":
+				if !codexEmptyValue(value) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
 	if _, hasCommand := fields["command"]; !hasCommand {
 		for key := range fields {
 			if key != "name" && key != "config" && key != "server" {
@@ -378,6 +508,11 @@ func codexEntryHasOnlyStdioFields(raw json.RawMessage, depth int) bool {
 	return true
 }
 
+func codexEmptyValue(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) || bytes.Equal(trimmed, []byte("[]"))
+}
+
 func parseCodexServerMap(raw json.RawMessage) (mcp.Document, error) {
 	var servers map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &servers); err != nil || servers == nil {
@@ -395,7 +530,7 @@ func parseCodexServerMap(raw json.RawMessage) (mcp.Document, error) {
 }
 
 func hasCodexEntryShape(object map[string]json.RawMessage) bool {
-	for _, key := range []string{"command", "config", "server", "name"} {
+	for _, key := range []string{"command", "config", "server", "transport", "name"} {
 		if _, exists := object[key]; exists {
 			return true
 		}
@@ -421,7 +556,7 @@ func parseCodexEntry(raw json.RawMessage, nameHint string, depth int) (string, m
 		}
 	}
 	if _, hasCommand := fields["command"]; !hasCommand {
-		for _, key := range []string{"config", "server"} {
+		for _, key := range []string{"config", "server", "transport"} {
 			if nested, exists := fields[key]; exists {
 				return parseCodexEntry(nested, name, depth+1)
 			}

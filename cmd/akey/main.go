@@ -2,25 +2,32 @@ package main
 
 import (
 	"os"
+	"regexp"
 	"runtime/debug"
 	"strings"
 )
 
+const fallbackVersion = "1.3.0"
+
+var pseudoVersionPattern = regexp.MustCompile(`\.\d{14}-[0-9a-f]+`)
+
 var (
-	version   = "dev"
+	version   = ""
 	commit    = "unknown"
 	buildDate = "unknown"
 )
 
 func init() {
-	if version != "dev" {
+	if version != "" {
 		return
 	}
 	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+	if ok && info.Main.Version != "" && info.Main.Version != "(devel)" &&
+		!pseudoVersionPattern.MatchString(info.Main.Version) {
+		version = strings.TrimPrefix(info.Main.Version, "v")
 		return
 	}
-	version = strings.TrimPrefix(info.Main.Version, "v")
+	version = fallbackVersion
 }
 
 func main() {

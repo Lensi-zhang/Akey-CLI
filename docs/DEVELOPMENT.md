@@ -284,8 +284,13 @@ akey [全局 flags] <command> [subcommand] [flags] [args]
 - 机器可读数据写 stdout；提示、警告和错误写 stderr。
 - `--output json` 时 stdout 必须是单个合法 JSON 文档，不得混入样式字符或提示文本。
 - 非交互模式不得退化为明文密钥参数输入。
-- 无参数 `akey` 与 `akey helper` 必须进入同一个精简向导；`akey --help` 仍显示帮助，`akey --version` 仍显示版本。
-- 无参数配合 `--non-interactive` 时必须返回使用错误，不得等待终端输入。
+- 无参数 `akey`：没有 Profile 时进入精简向导；已有 Profile 时进入多页面 TUI 控制台。`akey helper` 始终进入向导。
+- 控制台页面固定为仪表盘、Profile 管理、Agent 管理、运行命令；`Esc` 返回，`q` 退出，删除和重置必须先确认。
+- 控制台只读取本地配置和密钥环状态，不联网、不调用模型。Profile 切换调用配置层 `Use`，Key 轮换通过密钥环 `Set` 完成；删除、Agent 配置/重置、构建入口和运行命令必须复用对应子命令，不得在 TUI 内复制业务规则。
+- Key 只允许存在于掩码输入组件中，保存或取消后立即清空；禁止出现在 View、提示、错误、日志或任何输出。
+- 非 TTY、`--non-interactive` 或 `--output json` 时输出静态面板或单个 JSON 文档，不等待终端输入。
+- `--no-dashboard` 或 `AKEY_NO_DASHBOARD=1` 跳过控制台并显示帮助；`--output json` 时必须继续输出单个 JSON 文档，不受跳过开关影响。
+- 无 Profile 且配合 `--non-interactive` 时必须返回使用错误；已有 Profile 时非交互调用只输出静态面板。
 
 ### 5.1 `auth` 认证模块
 
@@ -389,6 +394,7 @@ akey agent list
 akey agent detect
 akey agent status [agent]
 akey agent configure <agent> [--profile <name>]
+akey agent reset <agent> [--yes]
 akey agent mcp list <agent>
 akey agent mcp add <agent> <server> [--profile <name>] [--command <command>] [--arg <arg>...]
 akey agent mcp remove <agent> <server> [--yes]
@@ -402,7 +408,35 @@ akey agent mcp remove <agent> <server> [--yes]
 - `configure` 只写元数据和运行时启动方式，密钥仍由 `akey run` 注入。
 - `mcp add` 对内置 Server 使用受控模板；自定义 Server 必须显式提供启动命令。
 - `mcp remove` 仅移除目标 Agent 中对应配置，不删除其他 Agent 或系统中的服务。
+- `reset` 只删除 akey 写入且未被修改的配置项，并移除由 akey 创建的 `mcpServers` 容器；用户修改过或包含额外字段的条目必须保留，并在 `skipped` 中标记原因。
+- 托管指纹记录在 `~/.akey/agent-state.json`，与 Agent 配置路径绑定，只保存条目摘要和 Profile 名称，不保存凭证。非交互模式执行 `reset` 必须显式指定 `--yes`。
 - 所有修改必须先解析并校验现有配置，保留未知字段，采用备份与原子替换，禁止直接覆盖整个文件。
+
+#### Codex 原生 Profile
+
+```text
+akey codex [args...]
+akey codex --profile <name> [args...]
+```
+
+使用当前或指定 Profile 生成 `$CODEX_HOME/akey-<profile>.config.toml`，再通过 `akey run` 注入密钥并启动 Codex。
+
+约束：
+
+- 配置只允许 `model`、`model_provider`、`base_url`、`env_key`、`wire_api`，禁止写入任何 Key。
+- 文件权限为 `0600`，采用临时文件加原子替换。
+- 指纹记录在 `~/.akey/codex-profiles.json`；`akey agent reset codex --yes` 只删除未被修改的文件。
+- 写入前必须校验 Profile 的 Model 和 Base URL 不含疑似密钥。
+- Trae 桌面版的模型配置不在 Akey 管理范围，Akey 只管理其 MCP。
+
+```text
+akey build <agent> [--dir <path>] [--name <label>] [--force]
+akey trae [path]
+```
+
+`build` 支持 `codex` 与 `trae`，在桌面创建对应 Agent 的启动入口。Windows 使用 `.lnk`：Codex 使用 OpenAI 标志，Trae 使用其自身图标；启动脚本存放在 `~/.akey/shortcuts`。入口只允许包含 Agent、Profile 名称和工作目录，禁止写入 Key；已存在时默认不覆盖。
+
+`akey trae` 只启动 Trae 并提示模型由应用自身管理，不绑定 Profile，也不改写 Trae 内部模型配置。
 
 ### 5.6 默认配置向导（`akey` / `helper`）
 
@@ -580,7 +614,7 @@ Remove-Item Env:CGO_ENABLED
 版本信息通过独立变量注入，不得硬编码在多个文件中：
 
 ```bash
-go build -trimpath -ldflags="-s -w -X main.version=1.1.0 -X main.commit=<commit> -X main.buildDate=<utc-time>" -o akey ./cmd/akey
+go build -trimpath -ldflags="-s -w -X main.version=1.3.0 -X main.commit=<commit> -X main.buildDate=<utc-time>" -o akey ./cmd/akey
 ```
 
 ### 7.2 跨平台支持
@@ -679,7 +713,7 @@ go test -race ./...
 13. 错误、Verbose 和第三方库错误路径均不泄露 Key。
 14. 并发写入不会导致 Profile 丢失或配置损坏。
 15. Provider 预设 ID 唯一且顺序稳定；火山普通 API、Agent Plan、Coding Plan 的 Endpoint、Credential Type、Profile 和密钥环项相互隔离，旧配置缺省按 `api` 读取，`profile update` 不得修改类型。
-16. 无参数 `akey` 与 `akey helper` 进入同一精简向导；`--help`、`--version` 行为不变，无参数 `--non-interactive` 安全失败。
+16. 无参数 `akey` 在无 Profile 时进入精简向导，已有 Profile 时进入多页面 TUI 控制台；非 TTY、`--non-interactive` 或 `--output json` 时输出静态面板/JSON，不等待输入；`akey helper` 始终进入向导；`--help`、`--version` 行为不变，无 Profile 的 `--non-interactive` 安全失败。
 17. Custom Base URL 在读取 Key 前校验；自动命名冲突按序号处理；Create → Set → Use 顺序正确，Key 保存失败时回滚新建 Profile。
 18. Agent 0/1/N 检测、单选、跳过和确认语义正确；拒绝配置时零写入，`configured`、`unchanged`、`skipped`、`not_required` 和部分完成状态不得虚报。
 19. 安装器通过脚本语法及真实安装测试；不支持的平台、下载失败和 SHA256 校验失败均安全停止并清理临时文件，PATH 更新幂等且不污染父 Shell。
